@@ -19,6 +19,9 @@ struct CaseMeta {
   std::string mid_event{"none"};
   std::string dual_lock{"a"};
   bool reject_non_pow2{true};
+  // 半程改窗：加载到第 mid_at 个样点时窗权清册由 window 切换到 mid_window。
+  std::string mid_window{"none"};
+  int mid_at{-1};
 };
 
 struct SpectrumPack {

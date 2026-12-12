@@ -44,6 +44,8 @@ CaseMeta load_meta(const std::string& path) {
       in >> v;
       m.reject_non_pow2 = v != 0;
     }
+    else if (key == "mid_window") in >> m.mid_window;
+    else if (key == "mid_at") in >> m.mid_at;
   }
   return m;
 }

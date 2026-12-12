@@ -71,6 +71,11 @@ def api_window():
     return ui_only(suite.window_view())
 
 
+@app.get("/api/midwin")
+def api_midwin():
+    return ui_only(suite.midwin_view())
+
+
 @app.get("/api/phase")
 def api_phase():
     return ui_only(suite.phase_view())

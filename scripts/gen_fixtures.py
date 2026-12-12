@@ -4,59 +4,14 @@ from __future__ import annotations
 
 import cmath
 import math
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import specfold_ref as ref  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "data" / "fixtures"
-
-
-def bitrev_permute(x: list[complex]) -> list[complex]:
-    n = len(x)
-    bits = n.bit_length() - 1
-    y = [0j] * n
-    for i in range(n):
-        j = int(f"{i:0{bits}b}"[::-1], 2) if bits else 0
-        y[j] = x[i]
-    return y
-
-
-def fft_forward(x: list[complex]) -> list[complex]:
-    n = len(x)
-    a = bitrev_permute(x)
-    length = 2
-    while length <= n:
-        half = length // 2
-        for i in range(0, n, length):
-            for j in range(half):
-                w = cmath.exp(-2j * math.pi * j / length)
-                u = a[i + j]
-                v = a[i + j + half] * w
-                a[i + j] = u + v
-                a[i + j + half] = u - v
-        length <<= 1
-    return a
-
-
-def apply_window(x: list[complex], mode: str) -> list[complex]:
-    n = len(x)
-    if mode in ("rect", "none"):
-        return x[:]
-    out = []
-    for i, c in enumerate(x):
-        if mode == "hann":
-            ww = 0.5 * (1.0 - math.cos(2 * math.pi * i / (n - 1)))
-        elif mode == "hamming":
-            ww = 0.54 - 0.46 * math.cos(2 * math.pi * i / (n - 1))
-        else:
-            raise ValueError(mode)
-        out.append(c * ww)
-    return out
-
-
-def scale(x: list[complex], mode: str) -> list[complex]:
-    n = len(x)
-    s = {"ones_over_n": 1 / n, "ones_over_sqrt_n": 1 / math.sqrt(n), "unity": 1.0}[mode]
-    return [c * s for c in x]
 
 
 def write_case(case_dir: Path, signal: list[complex], meta: dict, signal_b=None) -> None:
@@ -76,13 +31,25 @@ def write_case(case_dir: Path, signal: list[complex], meta: dict, signal_b=None)
         f"dual_lock {meta.get('dual_lock', 'a')}",
         f"reject_non_pow2 {1 if meta.get('reject_non_pow2', True) else 0}",
     ]
+    if meta.get("mid_window") not in (None, "none", ""):
+        lines.append(f"mid_window {meta['mid_window']}")
+        lines.append(f"mid_at {int(meta.get('mid_at', -1))}")
     (case_dir / "meta.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     work = signal[:]
     if signal_b is not None and meta.get("dual_lock") in ("b", "right"):
         work = signal_b[:]
     if meta.get("mid_event") == "wipe":
         work = [0j] * len(work)
-    work = scale(fft_forward(apply_window(work, meta["window"])), meta["scale"])
+    # golden 按夹具锚定的口径生成；运行期口径须与之一致才能落帽。
+    golden_policy = meta.get("golden_policy", "rewire")
+    work = ref.apply_window_switch(
+        work,
+        meta["window"],
+        meta.get("mid_window", "none"),
+        int(meta.get("mid_at", -1)),
+        golden_policy,
+    )
+    work = ref.apply_scale(ref.fft_forward(work), meta["scale"])
     (case_dir / "golden_mag.txt").write_text(
         "".join(f"{abs(c):.12f}\n" for c in work), encoding="utf-8"
     )
@@ -163,6 +130,64 @@ def main() -> None:
             "phase_dense32",
             [cmath.exp(2j * math.pi * (3 * i + 0.25) / 32) for i in range(32)],
             {"n": 32, "window": "rect", "scale": "ones_over_n", "label": "相位密样"},
+        ),
+        # ---- 半程改窗四档场景 + 固定窗权对照 ----
+        # 改窗落点：1/4=8、1/2=16、紧贴动作前=1、紧贴动作后=31（n=32）
+        (
+            "midwin_q4",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "mid_window": "hann", "mid_at": 8,
+             "scale": "ones_over_n", "golden_policy": "rewire", "label": "半程改窗·四分之一处"},
+        ),
+        (
+            "midwin_h2",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "mid_window": "hann", "mid_at": 16,
+             "scale": "ones_over_n", "golden_policy": "keep", "label": "半程改窗·二分之一处"},
+        ),
+        (
+            "midwin_edge_before",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "mid_window": "hann", "mid_at": 1,
+             "scale": "ones_over_n", "golden_policy": "rewire", "label": "半程改窗·紧贴动作前"},
+        ),
+        (
+            "midwin_edge_after",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "mid_window": "hann", "mid_at": 31,
+             "scale": "ones_over_n", "golden_policy": "keep", "label": "半程改窗·紧贴动作后"},
+        ),
+        (
+            "midwin_fixed",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "scale": "ones_over_n",
+             "golden_policy": "rewire", "label": "全程固定窗权对照"},
+        ),
+        # 翻转到对面口径时，同一份时域样条的另一套黄金（镜像夹具）。
+        (
+            "midwin_q4_keep",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "mid_window": "hann", "mid_at": 8,
+             "scale": "ones_over_n", "golden_policy": "keep", "label": "半程改窗·四分之一处（保留镜）"},
+        ),
+        (
+            "midwin_h2_rewire",
+            tone(32, 3),
+            {"n": 32, "window": "rect", "mid_window": "hann", "mid_at": 16,
+             "scale": "ones_over_n", "golden_policy": "rewire", "label": "半程改窗·二分之一处（重乘镜）"},
+        ),
+        # 邻槽独立：左右两栏各为固定窗权，读数不随本路改窗口径漂移。
+        (
+            "midwin_neighbor_a",
+            tone(32, 3),
+            {"n": 32, "window": "hann", "scale": "ones_over_n", "dual_lock": "a",
+             "label": "邻槽·左栏汉窗"},
+        ),
+        (
+            "midwin_neighbor_b",
+            tone(32, 5),
+            {"n": 32, "window": "rect", "scale": "ones_over_n", "dual_lock": "b",
+             "label": "邻槽·右栏矩形"},
         ),
     ]
     for item in cases:

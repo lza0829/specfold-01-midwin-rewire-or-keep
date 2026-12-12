@@ -9,6 +9,7 @@
 #include "specfold/spectrum.hpp"
 #include "specfold/window.hpp"
 
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -18,6 +19,21 @@ namespace fs = std::filesystem;
 using namespace specfold;
 
 static bool is_pow2(int n) { return n > 0 && (n & (n - 1)) == 0; }
+
+static std::string midwin_policy_from_env() {
+  const char* raw = std::getenv("SPECFOLD_MIDWIN_POLICY");
+  if (raw == nullptr || *raw == '\0') return "keep";  // 默认口径
+  const std::string p = normalize_midwin_policy(raw);
+  if (!is_valid_midwin_policy(p)) {
+    throw std::runtime_error(std::string("unknown midwin policy: ") + raw);
+  }
+  return p;
+}
+
+static std::string window_switch_text(const CaseMeta& m) {
+  if (m.mid_window == "none" || m.mid_window.empty()) return "无（开场固定窗权）";
+  return m.window + "→" + m.mid_window + " @ " + std::to_string(m.mid_at);
+}
 
 static SolveReport run_one(const fs::path& case_dir, const fs::path& out_dir, double err_cap) {
   CaseMeta meta = load_meta((case_dir / "meta.txt").string());
@@ -42,7 +58,8 @@ static SolveReport run_one(const fs::path& case_dir, const fs::path& out_dir, do
   }
 
   apply_mid_event(sig, meta.mid_event);
-  apply_window(sig, meta.window);
+  const std::string policy = midwin_policy_from_env();
+  apply_window_switched(sig, meta.window, meta.mid_window, meta.mid_at, policy);
   Signal work = sig;
   radix2_forward(work);
   apply_scale(work, meta.scale);
@@ -55,7 +72,14 @@ static SolveReport run_one(const fs::path& case_dir, const fs::path& out_dir, do
   SpectrumPack ref = load_spectrum(
       (case_dir / "golden_mag.txt").string(),
       (case_dir / "golden_phase.txt").string());
-  return compare_spectrum(got, ref, err_cap);
+  SolveReport rep = compare_spectrum(got, ref, err_cap);
+  rep.lines.push_back("半程改窗口径=" + policy);
+  rep.lines.push_back("改窗=" + window_switch_text(meta));
+  rep.lines.push_back("前段长度=" + std::to_string(meta.mid_at < 0 ? 0 : meta.mid_at) +
+                      " 后段长度=" +
+                      std::to_string(meta.mid_at < 0 ? 0
+                                                     : static_cast<int>(sig.size()) - meta.mid_at));
+  return rep;
 }
 
 int main(int argc, char** argv) {

@@ -1,0 +1,2 @@
+left=midwin_neighbor_a
+right=midwin_neighbor_b

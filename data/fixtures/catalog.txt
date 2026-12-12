@@ -22,3 +22,12 @@ batch_b
 batch_c
 pad_reject_meta
 phase_dense32
+midwin_q4
+midwin_h2
+midwin_edge_before
+midwin_edge_after
+midwin_fixed
+midwin_q4_keep
+midwin_h2_rewire
+midwin_neighbor_a
+midwin_neighbor_b

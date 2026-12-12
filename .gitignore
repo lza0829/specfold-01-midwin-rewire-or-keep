@@ -1,0 +1,8 @@
+build/
+build_test/
+data/runs/*
+!data/runs/.gitkeep
+__pycache__/
+*.pyc
+frontend/dist/
+frontend/node_modules/
